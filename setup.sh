@@ -257,6 +257,10 @@ _consortium_conf() { # <layer path>
 DL_DIR = "$DL_DIR"
 SSTATE_DIR = "$SSTATE_DIR"
 CONF
+  # Keep the hash-equivalence database beside the shared sstate, or each build
+  # dir gets its own and cannot reuse the others' objects. Checked on its own so
+  # build dirs configured before this line existed get it too.
+  grep -q '^BB_HASHSERVE_DB_DIR' "\$conf" || echo 'BB_HASHSERVE_DB_DIR = "\${SSTATE_DIR}"' >> "\$conf"
   grep -q "\$(basename "\$1")" conf/bblayers.conf || bitbake-layers add-layer "\$1"
 }
 EOF
