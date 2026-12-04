@@ -115,7 +115,9 @@ esac
 # gcc-multilib only exists for x86; there is no 32-bit multilib on arm64.
 [[ "$ARCH" == amd64 ]] && PKGS+=(gcc-multilib)
 
-has_candidate() { apt-cache policy "$1" 2>/dev/null | grep -q 'Candidate: [^(]'; }
+# Capture first: `grep -q` exits on the first match, and under pipefail the
+# SIGPIPE it leaves apt-cache with would report every package as missing.
+has_candidate() { local out; out=$(apt-cache policy "$1" 2>/dev/null) || return 1; grep -q 'Candidate: [^(]' <<<"$out"; }
 
 log "Installing host packages"
 $SUDO apt-get update -y
