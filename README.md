@@ -11,7 +11,7 @@ your BSP.
 | Layer                      | BSP                                           | Depends on                    | Yocto series |
 | -------------------------- | --------------------------------------------- | ----------------------------- | ------------ |
 | `meta-consortium-imx9`     | NXP i.MX 93 / 95 (meta-freescale, meta-imx)   | `core`, `freescale-layer`     | wrynose      |
-| `meta-consortium-stm32mp2` | ST STM32MP2 OpenSTLinux (meta-st-stm32mp)     | `core`, `stm-st-stm32mp`      | scarthgap    |
+| `meta-consortium-stm32mp2` | ST STM32MP2 OpenSTLinux (meta-st-stm32mp)     | `core`, `stm-st-stm32mp`      | wrynose      |
 
 ## What each layer changes
 

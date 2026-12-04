@@ -47,7 +47,8 @@ IMX_MACHINES=(
 )
 
 ST_MANIFEST_URL=https://github.com/STMicroelectronics/oe-manifest.git
-ST_MANIFEST_BRANCH=refs/tags/openstlinux-6.6-yocto-scarthgap-mpu-v26.06.10
+# oe-manifest branch `wrynose`, pinned to the v7.0.0 release tag.
+ST_MANIFEST_BRANCH=refs/tags/openstlinux-6.18-yocto-wrynose-mpu-v26.11.06
 ST_DISTRO=openstlinux-weston
 ST_MACHINE=stm32mp2
 
