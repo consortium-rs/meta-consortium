@@ -73,6 +73,28 @@ bitbake-layers show-layers
 bitbake-layers show-appends | grep -A1 -e linux- -e extlinux -e u-boot
 ```
 
+## Building on EC2
+
+`setup.sh` provisions an Ubuntu EC2 instance under `/workspace`: host packages,
+both BSPs (`--bsp imx|stm32mp|all`), this layer, and the shared `downloads/` and
+`sstate-cache/` restored from `s3://consortium-build`. It stripes the
+instance-store NVMe disks into `/workspace` (RAID 0 when there are several);
+that storage is wiped when the instance stops, so the caches live in S3.
+
+`post-build.sh` is the other end. It uploads `sstate-cache/` and `downloads/`,
+then each machine's `deploy/images/<machine>/` to
+`s3://consortium-build/builds/<DDMMYY>/<machine>/`, and finally exits, powers
+off or terminates the instance (`--action`, or `POST_BUILD_ACTION`). It never
+shuts down after a failed upload. Terminating needs `ec2:TerminateInstances` on
+the instance role; without it the script powers off instead.
+
+```sh
+source /workspace/env-stm32mp.sh
+bitbake st-image-weston; TZ=Asia/Hong_Kong /workspace/stm32mp-yocto-bsp/layers/meta-consortium/post-build.sh --action poweroff
+```
+
+`--dry-run` lists the uploads and the shutdown without doing either.
+
 ## Contributing
 
 Report issues and send pull requests to
