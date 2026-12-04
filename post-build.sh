@@ -75,8 +75,28 @@ sync_to() { # <label> <src dir> <s3 dest> [aws s3 sync args...]
   fi
 }
 
-# Same exclusions as setup.sh's restore: bitbake's lock files and scratch.
-sync_to sstate-cache "$SSTATE_DIR/" "$S3_BUCKET/sstate-cache/" --exclude '*.lock' --exclude 'tmp*'
+# The hash-equivalence database (BB_HASHSERVE_DB_DIR) is SQLite inside
+# sstate-cache. While a bitbake server runs it is mid-transaction with -wal/-shm
+# files beside it, which vanish mid-sync and are never valid to restore. The
+# server outlives the `bitbake` client by a few seconds, so wait for it: on a
+# clean exit SQLite checkpoints into hashserv.db and removes them.
+wait_for_bitbake() {
+  local i
+  for ((i = 0; i < 60; i++)); do
+    pgrep -u "$(id -u)" -f 'bitbake-server|bin/bitbake ' >/dev/null || return 0
+    ((i == 0)) && log "Waiting for bitbake to exit before uploading sstate"
+    sleep 2
+  done
+  return 1
+}
+if [[ $DRY_RUN -eq 0 ]] && ! wait_for_bitbake; then
+  warn "sstate-cache: bitbake still running after 120 s; not uploading a live hash database"
+  FAILED+=(sstate-cache)
+else
+  # Same exclusions as setup.sh's restore: lock files, scratch, SQLite journals.
+  sync_to sstate-cache "$SSTATE_DIR/" "$S3_BUCKET/sstate-cache/" \
+    --exclude '*.lock' --exclude 'tmp*' --exclude 'hashserv.db-*'
+fi
 sync_to downloads "$DL_DIR/" "$S3_BUCKET/downloads/" --exclude '*.lock' --exclude 'tmp*'
 
 # Every machine with deploy images, in any build dir of either BSP. TMPDIR is

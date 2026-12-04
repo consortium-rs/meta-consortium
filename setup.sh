@@ -231,7 +231,9 @@ if [[ $DO_SYNC -eq 1 ]]; then
   log "Restoring downloads from $S3_BUCKET/downloads/"
   aws s3 sync --only-show-errors "$S3_BUCKET/downloads/" "$DL_DIR/" --exclude 'tmp*' --exclude '*.lock'
   log "Restoring sstate-cache from $S3_BUCKET/sstate-cache/"
-  aws s3 sync --only-show-errors "$S3_BUCKET/sstate-cache/" "$SSTATE_DIR/"
+  # Never restore SQLite journals: a -wal from another run would be replayed
+  # into this hashserv.db (post-build.sh does not upload them).
+  aws s3 sync --only-show-errors "$S3_BUCKET/sstate-cache/" "$SSTATE_DIR/" --exclude 'hashserv.db-*'
 fi
 
 # ------------------------------------------------------------------ git ----
