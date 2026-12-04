@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
 # Provision an AWS EC2 Ubuntu instance for the Consortium Yocto builds.
 #
-#   ./setup.sh [--bsp imx|stm32mp|all] [--disk /dev/nvme1n1] [--no-sync] [--no-mount]
+#   ./setup.sh [--bsp imx|stm32mp|all] [--disk /dev/nvme1n1]... [--no-sync] [--no-mount]
+#
+# /workspace goes on the instance-store NVMe disks, striped as RAID 0 when there
+# are several (fast, but wiped when the instance stops: the caches live in S3).
+# With no instance store it takes the largest free disk; --disk (repeatable)
+# names the disks, and --no-mount keeps /workspace on the root disk.
 #
 # Layout:
 #   /workspace/downloads          DL_DIR      (restored from s3://consortium-build/downloads/)
@@ -57,7 +62,7 @@ GIT_EMAIL=build@csti.dev
 
 # ------------------------------------------------------------------ args ----
 BSP=all
-DISK=
+DISKS=()
 DO_SYNC=1
 DO_MOUNT=1
 
@@ -66,7 +71,7 @@ usage() { sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --bsp) BSP=$2; shift 2 ;;
-    --disk) DISK=$2; shift 2 ;;
+    --disk) DISKS+=("$2"); shift 2 ;;
     --no-sync) DO_SYNC=0; shift ;;
     --no-mount) DO_MOUNT=0; shift ;;
     -h|--help) usage 0 ;;
@@ -103,7 +108,7 @@ PKGS=(
   python3-jinja2 python3-pexpect python3-pip python3-subunit socat texinfo
   unzip wget xterm xz-utils zstd
   # needed by this script itself
-  curl ca-certificates unzip git-lfs
+  curl ca-certificates unzip git-lfs mdadm
 )
 
 # Release-dependent packages.
@@ -162,32 +167,57 @@ if ! command -v aws >/dev/null 2>&1; then
 fi
 
 # ------------------------------------------------------------ workspace ----
-pick_disk() {
-  # Largest whole disk with no partitions, no filesystem and no mountpoint
-  # (the attached EBS/instance-store volume, not the root disk).
+free_disks() {
+  # Whole disks with no partitions, no RAID array and no mountpoint, largest
+  # first (the attached EBS/instance-store volumes, not the root disk).
   lsblk -dbnpo NAME,TYPE,SIZE | awk '$2=="disk"{print $3, $1}' | sort -rn | while read -r _ dev; do
-    [[ -n $(lsblk -npo NAME "$dev" | tail -n +2) ]] && continue   # has partitions
+    [[ -n $(lsblk -npo NAME "$dev" | tail -n +2) ]] && continue   # has partitions or an md array
     [[ -n $(lsblk -npo MOUNTPOINT "$dev" | tr -d '[:space:]') ]] && continue
-    echo "$dev"; break
+    echo "$dev"
   done
 }
 
+pick_disks() {
+  # Every free instance-store disk, else the largest free disk.
+  local all=() store=() d
+  mapfile -t all < <(free_disks)
+  for d in "${all[@]}"; do
+    [[ $(lsblk -dno MODEL "$d") == *"Instance Storage"* ]] && store+=("$d")
+  done
+  if ((${#store[@]})); then printf '%s\n' "${store[@]}"
+  elif ((${#all[@]})); then echo "${all[0]}"
+  fi
+}
+
+MD=/dev/md/workspace
 if [[ $DO_MOUNT -eq 1 ]] && ! mountpoint -q "$WORKSPACE"; then
-  [[ -z "$DISK" ]] && DISK=$(pick_disk)
-  [[ -n "$DISK" ]] || die "no free data disk found; attach an EBS volume or pass --disk / --no-mount"
-  [[ -b "$DISK" ]] || die "$DISK is not a block device"
-  if ! $SUDO blkid -o value -s TYPE "$DISK" >/dev/null 2>&1; then
-    log "Formatting $DISK as ext4"
-    $SUDO mkfs.ext4 -q -L workspace "$DISK"
+  if [[ -e $MD ]]; then
+    DEV=$MD   # array survived a reboot (instance store persists across reboots, not stops)
+  else
+    ((${#DISKS[@]})) || mapfile -t DISKS < <(pick_disks)
+    ((${#DISKS[@]})) || die "no free data disk found; attach an EBS volume or pass --disk / --no-mount"
+    for d in "${DISKS[@]}"; do [[ -b $d ]] || die "$d is not a block device"; done
+    if ((${#DISKS[@]} > 1)); then
+      log "Striping ${DISKS[*]} into $MD (RAID 0)"
+      $SUDO mdadm --create "$MD" --run --level=0 --raid-devices=${#DISKS[@]} --name=workspace "${DISKS[@]}"
+      DEV=$MD
+    else
+      DEV=${DISKS[0]}
+    fi
   fi
-  UUID=$($SUDO blkid -o value -s UUID "$DISK")
+  if ! $SUDO blkid -o value -s TYPE "$DEV" >/dev/null 2>&1; then
+    log "Formatting $DEV as ext4"
+    $SUDO mkfs.ext4 -q -E nodiscard -L workspace "$DEV"
+  fi
+  UUID=$($SUDO blkid -o value -s UUID "$DEV")
   $SUDO mkdir -p "$WORKSPACE"
-  if ! grep -q "UUID=$UUID" /etc/fstab; then
-    echo "UUID=$UUID $WORKSPACE ext4 defaults,noatime,nofail,x-systemd.device-timeout=10 0 2" | $SUDO tee -a /etc/fstab >/dev/null
-  fi
+  # One entry for $WORKSPACE: a stop wipes instance store, so an older entry
+  # names a filesystem that no longer exists.
+  $SUDO sed -i "\\|[[:space:]]$WORKSPACE[[:space:]]|d" /etc/fstab
+  echo "UUID=$UUID $WORKSPACE ext4 defaults,noatime,nofail,x-systemd.device-timeout=10 0 2" | $SUDO tee -a /etc/fstab >/dev/null
   $SUDO systemctl daemon-reload
   $SUDO mount "$WORKSPACE"
-  log "Mounted $DISK at $WORKSPACE"
+  log "Mounted $DEV at $WORKSPACE"
 elif [[ $DO_MOUNT -eq 0 ]]; then
   $SUDO mkdir -p "$WORKSPACE"
 fi
